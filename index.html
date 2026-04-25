@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>PokeGo Collection Edition</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        :root { --primary: #3b4cca; --secondary: #ffde00; --raid: #ff416c; --hp-green: #4caf50; --pokedex: #ff5722; }
+        body { margin: 0; font-family: 'Segoe UI', sans-serif; overflow: hidden; background: #000; touch-action: none; }
+        .screen { display: none; width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; background: #f0f0f0; }
+        .active { display: block; }
+
+        /* プレイヤー表示 */
+        .player-dot { width: 20px; height: 20px; background: #2196F3; border: 3px solid white; border-radius: 50%; box-shadow: 0 0 15px rgba(33, 150, 243, 0.8); }
+        .player-ring { position: absolute; width: 60px; height: 60px; border: 2px solid #2196F3; border-radius: 50%; animation: pulse-ring 2s infinite; z-index: -1; }
+        @keyframes pulse-ring { 0% { transform: scale(0.5); opacity: 1; } 100% { transform: scale(1.5); opacity: 0; } }
+
+        /* UI */
+        #map { height: 100%; background: #aad3df; }
+        .ui-top { position: absolute; top: 10px; left: 10px; z-index: 1000; display: flex; flex-direction: column; gap: 5px; }
+        .stat-badge { background: white; padding: 5px 12px; border-radius: 20px; font-weight: bold; border: 2px solid var(--primary); box-shadow: 0 2px 5px rgba(0,0,0,0.2); color: #333; font-size: 0.8rem; }
+        
+        .nav-buttons { position: absolute; bottom: 25px; left: 50%; transform: translateX(-50%); z-index: 1000; display: flex; gap: 15px; align-items: center; }
+        .round-btn { width: 60px; height: 60px; background: var(--primary); color: white; border-radius: 50%; border: 4px solid white; font-size: 1.5rem; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 10px rgba(0,0,0,0.3); }
+
+        /* ゲーム内通知 */
+        #game-msg { position: fixed; top: 40%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.9); color: white; padding: 15px 30px; border-radius: 30px; font-weight: bold; z-index: 9000; display: none; text-align: center; border: 2px solid var(--secondary); pointer-events: none; }
+
+        /* バッグタイル表示 */
+        .pokemon-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 10px; }
+        .pokemon-tile { background: white; border-radius: 10px; padding: 5px; text-align: center; border: 2px solid transparent; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .pokemon-tile.selected { border-color: var(--primary); background: #e8f0fe; }
+        .pokemon-tile img { width: 100%; height: auto; }
+        .pokemon-tile .iv-txt { font-size: 10px; font-weight: bold; color: #666; }
+
+        /* 図鑑表示 */
+        .pokedex-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; padding: 10px; }
+        .dex-entry { background: #ddd; border-radius: 5px; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; position: relative; }
+        .dex-entry.unlocked { background: white; }
+        .dex-entry img { width: 80%; filter: brightness(0); opacity: 0.3; }
+        .dex-entry.unlocked img { filter: none; opacity: 1; }
+        .dex-id { position: absolute; top: 2px; left: 2px; font-size: 8px; color: #999; }
+
+        /* バトル */
+        #battle-screen { background: radial-gradient(circle, #2c3e50, #000); color: white; text-align: center; overflow: hidden; }
+        .hp-bar-bg { width: 250px; height: 12px; background: #333; margin: 8px auto; border-radius: 10px; border: 2px solid #fff; overflow: hidden; }
+        .hp-bar-fill { width: 100%; height: 100%; background: var(--hp-green); transition: 0.3s; }
+        .sprite-container { height: 60vh; display: flex; align-items: center; justify-content: center; position: relative; }
+        .ball-throw { width: 70px; height: 70px; position: absolute; bottom: 8%; left: 50%; transform: translateX(-50%); z-index: 10; }
+        .ball-throw.throwing { transition: 0.6s cubic-bezier(0.17, 0.67, 0.83, 0.67); bottom: 65%; transform: translateX(-50%) scale(0.4) rotate(720deg); pointer-events: none; }
+
+        /* スクロール */
+        .scroll-content { padding: 20px; overflow-y: auto; height: calc(100vh - 120px); text-align: center; }
+        .btn { padding: 12px 25px; border-radius: 25px; border: none; font-weight: bold; cursor: pointer; margin: 5px; width: 100%; box-sizing: border-box; }
+        .btn-main { background: var(--secondary); color: #333; }
+        .mission-card { background: white; padding: 15px; border-radius: 15px; margin-bottom: 10px; border-left: 8px solid var(--primary); color: #333; text-align: left; }
+    </style>
+</head>
+<body>
+
+    <div id="game-msg"></div>
+
+    <div id="login-bonus" style="position:fixed; top:0; left:0; width:100vw; height:100vh; background:rgba(0,0,0,0.85); z-index:5000; display:flex; flex-direction:column; align-items:center; justify-content:center; color:white;">
+        <div style="background:white; padding:30px; border-radius:20px; text-align:center; color:#333;">
+            <h2 style="margin:0;">DAILY BONUS!</h2>
+            <img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/poke-ball.png" style="width:80px; margin:20px 0;">
+            <p>モンスターボール×10<br>手に入れた！</p>
+            <button class="btn btn-main" onclick="closeLoginBonus()">冒険をはじめる</button>
+        </div>
+    </div>
+
+    <div id="map-screen" class="screen active">
+        <div class="ui-top">
+            <div class="stat-badge">⚾ × <span id="ball-count-map">10</span></div>
+            <div class="stat-badge" onclick="openMission()" style="background:var(--secondary)">📝 任務</div>
+            <div class="stat-badge">🥚 <span id="egg-dist">2.00</span>km</div>
+        </div>
+        <div id="map"></div>
+        <div class="nav-buttons">
+            <div class="round-btn" style="background:var(--pokedex)" onclick="openPokedex()">📖</div>
+            <div class="round-btn" onclick="openBag()">🎒</div>
+        </div>
+    </div>
+
+    <div id="battle-screen" class="screen">
+        <div id="raid-ui" style="padding-top: 10px; display:none;">
+            <div style="background:var(--raid); display:inline-block; padding:5px 15px; border-radius:10px; font-weight:bold;">RAID BOSS ⚡ IV:<span id="boss-iv-text"></span>%</div>
+            <div class="hp-bar-bg"><div id="boss-hp-fill" class="hp-bar-fill"></div></div>
+        </div>
+        <div id="catch-ui" style="padding-top: 10px;">
+            <div class="stat-badge" style="display:inline-block;">残り: <span id="ball-count-battle">10</span></div>
+        </div>
+        <div class="sprite-container">
+            <img id="enemy-sprite" src="" style="width:200px; transition: 0.5s;">
+            <img id="pokeball-img" src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/poke-ball.png" class="ball-throw">
+        </div>
+        <div id="raid-controls" style="display:none; padding: 0 20px;">
+            <p><span id="my-poke-name">---</span> (IV:<span id="my-poke-iv">0</span>%)</p>
+            <div class="hp-bar-bg"><div id="my-hp-fill" class="hp-bar-fill"></div></div>
+            <button id="attack-btn" class="btn" style="background:var(--raid); color:white;" onclick="playerAttack()">アタック！</button>
+        </div>
+        <button onclick="exitBattle()" style="background:none; color:white; border:none; position:absolute; bottom:20px; left:20px; text-decoration:underline;">逃げる</button>
+    </div>
+
+    <div id="bag-screen" class="screen">
+        <div class="scroll-content">
+            <h2 style="color:#333; margin-top:0;">ポケモンバッグ</h2>
+            <div id="pokemon-list" class="pokemon-grid"></div>
+            <button class="btn btn-main" onclick="switchScreen('map-screen')">完了</button>
+        </div>
+    </div>
+
+    <div id="pokedex-screen" class="screen">
+        <div class="scroll-content">
+            <h2 style="color:#333; margin-top:0;">ポケモン図鑑</h2>
+            <p>見つけた数: <span id="dex-count">0</span> / 151</p>
+            <div id="pokedex-list" class="pokedex-grid"></div>
+            <button class="btn btn-main" onclick="switchScreen('map-screen')">閉じる</button>
+        </div>
+    </div>
+
+    <div id="mission-screen" class="screen">
+        <div class="scroll-content">
+            <h2 style="color:#333; margin-top:0;">任務一覧</h2>
+            <div id="mission-list"></div>
+            <button class="btn" style="background:#333; color:white;" onclick="switchScreen('map-screen')">閉じる</button>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        let map, playerMarker, myBag = [], balls = 0, partyIndex = 0, pokedex = new Set();
+        let currentTarget = null, isRaid = false, bossHP, bossMaxHP, playerHP, playerMaxHP;
+        const pokemonLayer = L.layerGroup();
+        let lastLat, lastLng, totalDist = 0, missionDist = 0, startY, isDragging = false, isTransitioning = false;
+
+        let missions = [
+            { id: 'catch', label: 'ポケモンを3匹捕獲する', goal: 3, current: 0, reward: 10 },
+            { id: 'raid', label: 'レイドバトルに1回勝利する', goal: 1, current: 0, reward: 20 },
+            { id: 'walk', label: '1km歩く', goal: 1000, current: 0, reward: 15 },
+            { id: 'dex', label: '新種の図鑑登録', goal: 1, current: 0, reward: 5 }
+        ];
+
+        function showMsg(text) {
+            const el = document.getElementById('game-msg');
+            el.innerText = text; el.style.display = 'block';
+            setTimeout(() => { el.style.display = 'none'; }, 2000);
+        }
+
+        function closeLoginBonus() {
+            balls += 10; updateBallCount();
+            document.getElementById('login-bonus').style.display = 'none';
+            init();
+        }
+
+        function init() {
+            navigator.geolocation.watchPosition(pos => {
+                const { latitude: lat, longitude: lng } = pos.coords;
+                if (lastLat) { 
+                    let d = getDist(lastLat, lastLng, lat, lng);
+                    totalDist += d; missionDist += d;
+                    updateMission('walk', Math.floor(d));
+                    checkEgg(); 
+                }
+                lastLat = lat; lastLng = lng;
+                if (!map) {
+                    map = L.map('map').setView([lat, lng], 18);
+                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+                    pokemonLayer.addTo(map); spawnEntities(lat, lng);
+                    playerMarker = L.marker([lat, lng], {icon: L.divIcon({ className:'player-marker', html:'<div class="player-ring"></div><div class="player-dot"></div>', iconSize:[60,60], iconAnchor:[30,30] })}).addTo(map);
+                } else playerMarker.setLatLng([lat, lng]);
+            });
+            setupSwipe(); renderMissions(); renderPokedex();
+        }
+
+        function getDist(lat1, lon1, lat2, lon2) {
+            const R = 6371e3;
+            const dLat = (lat2-lat1)*Math.PI/180, dLon = (lon2-lon1)*Math.PI/180;
+            const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        }
+
+        function checkEgg() {
+            const rem = 2000 - (totalDist % 2000);
+            document.getElementById('egg-dist').innerText = (rem/1000).toFixed(2);
+        }
+
+        async function spawnEntities(lat, lng) {
+            pokemonLayer.clearLayers(); isTransitioning = false;
+            for (let i = 0; i < 5; i++) {
+                const id = Math.floor(Math.random()*151)+1;
+                const raid = Math.random() < 0.2;
+                const res = await fetch(`https://pokeapi.co/api/v2/pokemon/${id}`);
+                const data = await res.json();
+                data.iv = Math.floor(Math.random()*101);
+                const pLat = lat + (Math.random()-0.5)*0.003, pLng = lng + (Math.random()-0.5)*0.003;
+                const img = raid ? 'https://cdn-icons-png.flaticon.com/512/1458/1458022.png' : data.sprites.front_default;
+                L.marker([pLat, pLng], { icon: L.divIcon({ html: (raid ? '<div class="raid-aura"></div>':'') + `<img src="${img}" style="width:60px;">`, className:'', iconSize:[60,60] }) })
+                    .addTo(pokemonLayer).on('click', () => { if(!isTransitioning){ isTransitioning=true; startBattle(data, raid); }});
+            }
+        }
+
+        function startBattle(data, raid) {
+            currentTarget = data; isRaid = raid;
+            const enemy = document.getElementById('enemy-sprite');
+            enemy.src = data.sprites.other['official-artwork'].front_default;
+            enemy.className = raid ? 'raid-boss-img' : '';
+            enemy.style.opacity = "1"; enemy.style.transform = "scale(1)";
+
+            if (raid) {
+                if (myBag.length === 0) { showMsg("ポケモンがいません！"); exitBattle(); return; }
+                document.getElementById('raid-ui').style.display='block'; document.getElementById('raid-controls').style.display='block'; document.getElementById('catch-ui').style.display='none';
+                document.getElementById('pokeball-img').style.display='none';
+                document.getElementById('boss-iv-text').innerText = data.iv;
+                bossMaxHP = 300 + (data.iv * 2); bossHP = bossMaxHP;
+                playerMaxHP = 100 + (myBag[partyIndex].iv || 0); playerHP = playerMaxHP;
+                document.getElementById('my-poke-name').innerText = myBag[partyIndex].name.toUpperCase();
+                document.getElementById('my-poke-iv').innerText = myBag[partyIndex].iv;
+                updateBars();
+            } else {
+                if (balls <= 0) { showMsg("ボールがありません！"); exitBattle(); return; }
+                document.getElementById('raid-ui').style.display='none'; document.getElementById('raid-controls').style.display='none'; document.getElementById('catch-ui').style.display='block';
+                const ball = document.getElementById('pokeball-img'); ball.style.display='block'; ball.style.bottom='8%'; ball.classList.remove('throwing');
+                document.getElementById('ball-count-battle').innerText = balls;
+            }
+            switchScreen('battle-screen');
+        }
+
+        function setupSwipe() {
+            const ball = document.getElementById('pokeball-img');
+            ball.addEventListener('touchstart', e => { if(!ball.classList.contains('throwing')){ startY=e.touches[0].clientY; isDragging=true; ball.style.transition="none"; }});
+            window.addEventListener('touchmove', e => { if(isDragging){ let diff = startY-e.touches[0].clientY; if(diff > 0) ball.style.bottom = (8+(diff/window.innerHeight*100))+"%"; }});
+            window.addEventListener('touchend', e => { if(isDragging){ isDragging=false; if(startY-e.changedTouches[0].clientY > 100) executeThrow(); else { ball.style.transition="0.3s"; ball.style.bottom="8%"; }}});
+        }
+
+        function executeThrow() {
+            balls--; updateBallCount();
+            document.getElementById('pokeball-img').classList.add('throwing');
+            setTimeout(() => {
+                if (Math.random() < (0.4 + currentTarget.iv/1000)) {
+                    document.getElementById('enemy-sprite').style.transform = "scale(0)";
+                    setTimeout(() => { showMsg(`${currentTarget.name}をゲット！`); registerDex(currentTarget.id); addPokemon(currentTarget); updateMission('catch', 1); exitBattle(); }, 500);
+                } else {
+                    showMsg("逃げられた！"); document.getElementById('pokeball-img').classList.remove('throwing'); document.getElementById('pokeball-img').style.bottom="8%";
+                    if (balls <= 0) exitBattle();
+                }
+            }, 600);
+        }
+
+        function playerAttack() {
+            if (bossHP <= 0 || playerHP <= 0) return;
+            bossHP -= Math.floor(Math.random()*20 + 15 + (myBag[partyIndex].iv / 5));
+            updateBars();
+            if (bossHP <= 0) {
+                bossHP = 0; updateBars();
+                setTimeout(() => { showMsg("レイド勝利！ゲット成功！"); registerDex(currentTarget.id); addPokemon(currentTarget); updateMission('raid', 1); exitBattle(); }, 500);
+            } else {
+                setTimeout(() => {
+                    playerHP -= Math.floor(12 + (currentTarget.iv / 10)); updateBars();
+                    if (playerHP <= 0) { playerHP = 0; updateBars(); setTimeout(() => { showMsg("負けてしまった..."); exitBattle(); }, 500); }
+                }, 400);
+            }
+        }
+
+        function registerDex(id) {
+            if (!pokedex.has(id)) { pokedex.add(id); updateMission('dex', 1); renderPokedex(); }
+        }
+
+        function addPokemon(data) { myBag.push({ id: data.id, name: data.name, img: data.sprites.front_default, iv: data.iv }); }
+        function updateBallCount() { document.getElementById('ball-count-map').innerText=balls; document.getElementById('ball-count-battle').innerText=balls; }
+        function updateBars() { document.getElementById('boss-hp-fill').style.width=(bossHP/bossMaxHP*100)+"%"; document.getElementById('my-hp-fill').style.width=(playerHP/playerMaxHP*100)+"%"; }
+
+        function openBag() {
+            const list = document.getElementById('pokemon-list');
+            list.innerHTML = myBag.length === 0 ? "<p style='grid-column:1/5;'>空です</p>" : "";
+            myBag.forEach((p, i) => {
+                const div = document.createElement('div');
+                div.className = `pokemon-tile ${i === partyIndex ? 'selected' : ''}`;
+                div.onclick = () => { partyIndex = i; openBag(); };
+                div.innerHTML = `<img src="${p.img}"><div class="iv-txt">IV:${p.iv}%</div>`;
+                list.appendChild(div);
+            });
+            switchScreen('bag-screen');
+        }
+
+        function renderPokedex() {
+            const list = document.getElementById('pokedex-list');
+            list.innerHTML = "";
+            document.getElementById('dex-count').innerText = pokedex.size;
+            for (let i = 1; i <= 151; i++) {
+                const unlocked = pokedex.has(i);
+                const div = document.createElement('div');
+                div.className = `dex-entry ${unlocked ? 'unlocked' : ''}`;
+                div.innerHTML = `<span class="dex-id">#${i}</span><img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${i}.png">`;
+                list.appendChild(div);
+            }
+        }
+
+        function updateMission(type, val) {
+            const m = missions.find(m => m.id === type);
+            if(m) { m.current += val; if(m.current >= m.goal) m.current = m.goal; renderMissions(); }
+        }
+
+        function renderMissions() {
+            const list = document.getElementById('mission-list');
+            list.innerHTML = missions.map(m => `
+                <div class="mission-card">
+                    <h3>${m.label}</h3>
+                    <p>進捗: ${m.current} / ${m.goal}</p>
+                    ${m.current >= m.goal ? `<button class="btn btn-main" onclick="claimMission('${m.id}')">報酬獲得 (+${m.reward})</button>` : ''}
+                </div>
+            `).join('');
+        }
+
+        function claimMission(id) {
+            const m = missions.find(m => m.id === id);
+            balls += m.reward; m.current = 0; updateBallCount(); renderMissions(); showMsg("ミッションクリア！");
+        }
+
+        function openPokedex() { switchScreen('pokedex-screen'); }
+        function openMission() { switchScreen('mission-screen'); }
+        function exitBattle() { switchScreen('map-screen'); spawnEntities(lastLat, lastLng); }
+        function switchScreen(id) { document.querySelectorAll('.screen').forEach(s => s.classList.remove('active')); document.getElementById(id).classList.add('active'); }
+    </script>
+</body>
+</html>
