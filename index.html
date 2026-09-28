@@ -195,7 +195,7 @@
                 const data = await res.json();
                 data.iv = Math.floor(Math.random()*101);
                 const pLat = lat + (Math.random()-0.5)*0.003, pLng = lng + (Math.random()-0.5)*0.003;
-                const img = raid ? 'https://cdn-icons-png.flaticon.com/512/1458/1458022.png' : data.sprites.front_default;
+                const img = raid ? 'raid-icon.png' : data.sprites.front_default;
                 L.marker([pLat, pLng], { icon: L.divIcon({ html: (raid ? '<div class="raid-aura"></div>':'') + `<img src="${img}" style="width:60px;">`, className:'', iconSize:[60,60] }) })
                     .addTo(pokemonLayer).on('click', () => { if(!isTransitioning){ isTransitioning=true; startBattle(data, raid); }});
             }
